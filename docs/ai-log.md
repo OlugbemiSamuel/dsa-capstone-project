@@ -283,3 +283,180 @@ Keep the tests clear, self-contained, and runnable via npm test.
 - **What came back:**Added `test/bookingStateMachine-test.js`, `test/http-router-test.js`, and `test/http-app-test.js` using `node:test` and `node:assert/strict`; all 112 tests across 16 suites pass via `npm test`.
 
 - **What was wrong (or "nothing"):** Nothing was wrong; existing Build 2 tests and new Build 3 tests all passed with zero failures.
+
+## Build 4
+
+### Prompt 1: Build 4 prompt (docs/build-4.md)
+
+- **What I asked:** We are starting Build 4 of the Event Ticketing capstone on branch build-4, in
+  plain JavaScript (ES modules, Node 22.13 or newer, no external packages). Read
+  README.md, docs/user-stories.md, docs/build-4.md, docs/architecture.md, and
+  everything in src/ before writing anything.
+
+CRITICAL INSTRUCTION FOR THIS STEP: Write ONLY src/repositories/memory.js and
+src/lib/mockPaymentGateway.js. Do not modify existing files or write services,
+routes, docs, or tests yet.
+
+Requirements:
+
+1. src/repositories/memory.js:
+   - Export a factory or repository object with async methods for events,
+     tiers, and bookings backed by in-memory collections/maps.
+   - Do not import HTTP or service modules; keep data storage clean and
+     predictable.
+2. src/lib/mockPaymentGateway.js:
+   - Export an async charge() function that simulates payment without ever
+     accepting or inspecting a card number.
+   - Support succeeding or declining when requested (for example via input
+     flags/options), returning structured results or throwing a clear error
+     that the booking service can map cleanly.
+
+Explain the data structures used in memory.js and how mockPaymentGateway.js
+keeps card handling safe/simple in plain English.
+
+- **What came back:**Created `src/repositories/memory.js` using `Map` collections (including `bookingsByReference` for O(1) lookup by reference), shallow `copy()` helpers, and async methods; created `src/lib/mockPaymentGateway.js` with `charge()` that takes no card number and returns `{ ok: true/false, ... }` (`PAYMENT_DECLINED` when declined).
+- **What was wrong (or "nothing"):** Nothing was wrong; all 112 existing tests still pass. Checked and clarified why `event.id` is not copied, how `Array.from(..., copy)` clones items, and why `bookings` and `bookingsByReference` must stay in sync on save.
+
+### Prompt 2: Build 4 prompt (docs/build-4.md)
+
+- **What I asked:** We are continuing Build 4 of the Event Ticketing capstone on branch build-4, in
+  plain JavaScript (ES modules, Node 22.13 or newer, no outside packages). Read
+  README.md, docs/user-stories.md, docs/build-4.md, docs/architecture.md, and
+  everything in src/ before writing anything.
+
+CRITICAL INSTRUCTION FOR THIS STEP: Write ONLY src/services/eventService.js and
+src/services/bookingService.js. Do not modify existing files or write routes,
+controllers, docs, or tests yet.
+
+Requirements:
+
+1. Services receive the repository as an argument (e.g. createEventService({ repo })
+   or service functions taking repo) — do NOT import src/repositories/memory.js
+   inside services.
+2. Reuse existing modules in src/domain/ (such as bookingStateMachine.js,
+   search/filter/sort helpers, and domain error handling) — do NOT copy or
+   rewrite domain rules inside services.
+3. src/services/eventService.js:
+   - Create event (S02: title, city, venue, date/startsAt; money in whole cents).
+   - Add ticket tier to an event (S03: price in whole cents, capacity).
+   - Publish and unpublish an event (S04).
+   - Search, filter, and sort published events (S05), reusing domain search/sort
+     logic.
+4. src/services/bookingService.js:
+   - Book tickets from a tier (S06), checking availability and enforcing rules
+     in whole cents.
+   - Pay for a booking by reference (S07) using mockPaymentGateway.charge():
+     - Only the caller (x-user-id / userId) who made the booking can pay for it.
+     - Cancelled booking -> reject with INVALID_TRANSITION.
+     - Already paid booking -> reject without charging again.
+     - Declined card -> reject with PAYMENT_DECLINED and leave booking pending.
+     - Valid payment -> transition booking to paid via the state machine and
+       return reference/booking details.
+   - Cancel an unpaid booking by reference.
+   - Keep HTTP req/res/status codes out of services.
+
+Explain how each service uses the repository argument and reuses src/domain/
+modules in plain English.
+
+- **What came back:**Created `createEventService({ repo })` and `createBookingService({ repo, paymentGateway })` using a `toStoreView()` adapter over async repository calls, reusing `domainCreateEvent`, `domainAddTier`, `domainPublishEvent`, `listEventSummaries`, `domainSearchEvents`, `domainBookTickets`, and `assertTransition`, with `pay` checking existence, ownership, and state transitions before charging.
+
+- **What was wrong (or "nothing"):** Nothing was wrong; all 112 existing tests still pass. Checked and clarified `unpublishEvent` and `cancel` state/seat handling in the generated code.
+
+### Prompt 3: Build 4 prompt (docs/build-4.md)
+
+- **What I asked:** We are continuing Build 4 of the Event Ticketing capstone on branch build-4, in
+  plain JavaScript (ES modules, Node 22.13 or newer, no outside packages). Read
+  README.md, docs/user-stories.md, docs/build-4.md, docs/architecture.md, and
+  everything in src/ before writing anything.
+
+CRITICAL INSTRUCTION FOR THIS STEP: Wire the Build 4 REST API endpoints using
+thin routes and separate HTTP controllers that call eventService and
+bookingService. Do not modify src/domain/ rules.
+
+Requirements:
+
+1. Keep routes focused on route registration/matching and delegating to
+   controllers; keep controllers focused on HTTP req/res (params, query, JSON
+   body, x-user-id header, HTTP status codes) calling the services.
+2. Wire the Build 4 API routes with the same JSON error shape as /health
+   ({"error":{"code":"...","message":"..."}}), never leaking stack traces:
+   - POST /api/events
+   - POST /api/events/:id/tiers
+   - POST /api/events/:id/publish
+   - GET /api/events (search, filter, and sort via query parameters)
+   - POST /api/bookings
+   - POST /api/bookings/:reference/pay
+   - POST /api/bookings/:reference/cancel
+     (Check if an unpublish route is also helpful/expected by build-4.md or
+     user-stories.md.)
+3. Pass x-user-id header as the caller identity where needed (for example,
+   booking, paying, cancelling, or organizer actions if applicable).
+
+Explain the route -> controller -> service flow and how DomainError codes map
+to HTTP status codes in plain English.
+
+- **What came back:** Created `src/http/controllers.js`, wired `/api/events` (create, tier, publish, unpublish, search/filter/sort) and `/api/bookings` (book, pay, cancel) in `src/http/app.js` with `STATUS_BY_CODE` error mapping and `{"error":{"code","message"}}` responses, and updated `src/server.js` as the composition root injecting services into `createApp()`.
+
+- **What was wrong (or "nothing"):** Nothing failed; all 112 tests pass and key error cases (`PAYMENT_DECLINED` -> `402`, already-paid -> `409`, wrong user -> `403`, missing `x-user-id` -> `400`) match the expected behavior.
+
+### Prompt 4: Build 4 prompt (docs/build-4.md)
+
+- **What I asked:** We are continuing Build 4 of the Event Ticketing capstone on branch build-4, in
+  plain JavaScript (ES modules, Node 22.13 or newer, no outside packages). Read
+  README.md, docs/user-stories.md, docs/build-4.md, docs/architecture.md, and
+  src/http/app.js + src/http/controllers.js before writing anything.
+
+CRITICAL INSTRUCTION FOR THIS STEP: Write ONLY docs/api-examples.md. Do not
+modify src/ or existing docs/files yet.
+
+Requirements:
+
+1. Provide clear, runnable curl examples for the API endpoints in logical
+   flow order starting with create event, add tier, publish event, search/list
+   events, book tickets, pay for booking, and cancel an unpaid booking.
+2. Include x-user-id headers and whole-cent amounts where required, plus
+   examples of key error responses (such as declined payment or wrong caller)
+   using the {"error":{"code","message"}} shape.
+3. Keep commands practical for Windows PowerShell / curl so they are easy to
+   follow and test against http://localhost:3000.
+
+Explain how to test the flow end to end against npm start in plain English.
+
+- **What came back:** Created `docs/api-examples.md` walking through create -> add tier -> publish -> search -> book -> declined/successful pay -> cancel unpaid booking using `curl.exe` and PowerShell-friendly quoting, plus a status/error-code reference table.
+
+- **What was wrong (or "nothing"):**Nothing was wrong; ready to run against `npm start` and write API integration tests next.
+
+### Prompt 5: Build 4 prompt (docs/build-4.md)
+
+- **What I asked:** We are finishing Build 4 of the Event Ticketing capstone on branch build-4, in
+  plain JavaScript (ES modules, Node 22.13 or newer, node:test and
+  node:assert/strict, no outside packages). Read README.md, docs/user-stories.md,
+  docs/build-4.md, docs/architecture.md, docs/api-examples.md, and
+  src/http/app.js + src/http/controllers.js before writing anything.
+
+CRITICAL INSTRUCTION FOR THIS STEP: Write ONLY test files for Build 4 API
+tests (and do not modify src/ or existing docs/).
+
+Requirements:
+
+1. Start the real HTTP server on port 0 using createApp() / node:http and
+   close it cleanly after tests complete.
+2. Test the full API flow end to end:
+   - Create event (S02), add ticket tier with whole-cent price (S03),
+     publish event (S04), and search/filter/sort published events (S05).
+   - Book tickets from a tier (S06) with x-user-id.
+   - Pay for a pending booking by reference (S07):
+     - Declined mock payment returns PAYMENT_DECLINED and keeps booking
+       pending so a retry can succeed.
+     - Successful payment confirms booking as paid and returns reference.
+     - Paying again rejects without charging a second time.
+     - Another caller (different x-user-id) trying to pay is rejected.
+     - Paying a cancelled booking is rejected with INVALID_TRANSITION.
+   - Cancel an unpaid booking by reference.
+3. Assert consistent {"error":{"code","message"}} JSON shape without stack
+   traces on error responses, and keep tests runnable via npm test.
+
+Explain what the new API test suite covers in plain English.
+
+- **What came back:** Created `test/api-test.js` with 16 API tests across event and booking/payment flows, cleaning up each test server in `finally` blocks; all 128 tests across 18 suites pass via `npm test`.
+- **What was wrong (or "nothing"):** Nothing was wrong; every test and error-shape assertion passed with zero failures..

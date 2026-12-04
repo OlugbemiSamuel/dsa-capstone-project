@@ -158,8 +158,6 @@ export const sortEvents = (summaries, sortBy) => {
   return mergeSort([...summaries], compare);
 };
 
-// ----- search = filter then sort -----
-
 export const searchEvents = (summaries, criteria, sortBy) => {
   const filtered = filterEvents(summaries, criteria);
   return sortEvents(filtered, sortBy);

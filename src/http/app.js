@@ -3,10 +3,33 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRouter } from "./router.js";
+import { createControllers } from "./controllers.js";
+import { createMemoryRepository } from "../repositories/memory.js";
+import { createEventService } from "../services/eventService.js";
+import { createBookingService } from "../services/bookingService.js";
 
 // Directory where static files live, resolved absolutely.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "..", "public");
+
+// Maps DomainError codes to HTTP status codes. This is an HTTP concern:
+// services only throw a code + message; the HTTP layer decides the status.
+const STATUS_BY_CODE = {
+  VALIDATION: 400,
+  BAD_JSON: 400,
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  NOT_FOUND: 404,
+  CONFLICT: 409,
+  INVALID_STATE: 409,
+  INVALID_TRANSITION: 409,
+  SOLD_OUT: 409,
+  ALREADY_CANCELLED: 409,
+  PAYMENT_DECLINED: 402,
+};
+
+const statusCodeFor = (err) =>
+  err.statusCode || STATUS_BY_CODE[err.code] || 500;
 
 // Send a JSON response with the given status code and body.
 const sendJson = (res, statusCode, body) => {
@@ -77,9 +100,18 @@ const resolveSafePath = (requestedPath) => {
   return resolved;
 };
 
-// Build the HTTP app: create router, register routes, return the listener.
-export const createApp = () => {
+// Build the HTTP app: wire services, register routes, return the listener.
+export const createApp = ({ eventService, bookingService } = {}) => {
+  // Default wiring so createApp() still works on its own (e.g. the health
+  // tests). server.js injects explicitly; tests may inject fakes.
+  if (!eventService || !bookingService) {
+    const repo = createMemoryRepository();
+    eventService = eventService || createEventService({ repo });
+    bookingService = bookingService || createBookingService({ repo });
+  }
+
   const router = createRouter();
+  const controllers = createControllers({ eventService, bookingService });
 
   // GET /health -> 200 {"status":"ok"}
   router.add("GET", "/health", async () => ({
@@ -87,11 +119,22 @@ export const createApp = () => {
     body: { status: "ok" },
   }));
 
+  // Build 4 API routes. Each route is a thin delegation to a controller.
+  router.add("POST", "/api/events", controllers.createEvent);
+  router.add("POST", "/api/events/:id/tiers", controllers.addTier);
+  router.add("POST", "/api/events/:id/publish", controllers.publishEvent);
+  router.add("POST", "/api/events/:id/unpublish", controllers.unpublishEvent);
+  router.add("GET", "/api/events", controllers.searchEvents);
+  router.add("POST", "/api/bookings", controllers.book);
+  router.add("POST", "/api/bookings/:reference/pay", controllers.pay);
+  router.add("POST", "/api/bookings/:reference/cancel", controllers.cancel);
+
   // The node:http request listener.
   const handleRequest = async (req, res) => {
     const method = req.method;
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     const urlPath = url.pathname;
+    const query = Object.fromEntries(url.searchParams);
     const isApi = urlPath.startsWith("/api");
 
     // Parse JSON body for methods that may carry a body.
@@ -115,16 +158,16 @@ export const createApp = () => {
           req,
           body,
           params: matched.params,
+          query,
         });
         return sendJson(res, result.statusCode || 200, result.body);
       } catch (err) {
-        // Any error from a handler becomes a JSON error response.
-        // err.code (e.g. INVALID_TRANSITION, NOT_FOUND) is preserved;
-        // the stack trace is never sent to the client.
+        // Any error from a controller/service becomes a JSON error response.
+        // err.code (e.g. INVALID_TRANSITION, NOT_FOUND) is preserved and
+        // mapped to a sensible HTTP status. No stack trace is ever sent.
         const code = err.code || "INTERNAL_ERROR";
         const message = err.message || "Internal server error";
-        const statusCode = err.statusCode || 500;
-        return sendError(res, statusCode, code, message);
+        return sendError(res, statusCodeFor(err), code, message);
       }
     }
 
